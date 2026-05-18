@@ -1,0 +1,478 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ISS リアルタイム追跡</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <style>
+    *, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
+
+    body {
+      background: #060c1a;
+      color: #c8d8f0;
+      font-family: 'Segoe UI', system-ui, Arial, sans-serif;
+      height: 100dvh;
+      overflow: hidden;
+    }
+
+    /* ── Star field ──────────────────────────────────── */
+    #stars {
+      position: fixed;
+      inset: 0;
+      z-index: 0;
+      pointer-events: none;
+    }
+    .star {
+      position: absolute;
+      border-radius: 50%;
+      background: #fff;
+      animation: twinkle var(--d, 3s) infinite ease-in-out;
+      opacity: 0;
+    }
+    @keyframes twinkle {
+      0%, 100% { opacity: 0; }
+      50%       { opacity: var(--op, 0.7); }
+    }
+
+    /* ── Map ─────────────────────────────────────────── */
+    #map {
+      position: absolute;
+      inset: 0;
+      z-index: 1;
+    }
+
+    /* ── Info panel ──────────────────────────────────── */
+    #panel {
+      position: absolute;
+      top: 14px;
+      left: 14px;
+      z-index: 1000;
+      width: 268px;
+      background: rgba(4, 9, 22, 0.88);
+      border: 1px solid rgba(72, 128, 255, 0.32);
+      border-radius: 16px;
+      padding: 18px 20px 16px;
+      backdrop-filter: blur(16px);
+      box-shadow: 0 8px 40px rgba(0,0,0,0.55), inset 0 1px 0 rgba(255,255,255,0.04);
+    }
+
+    .panel-header {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      margin-bottom: 16px;
+    }
+    .panel-header h1 {
+      font-size: 15px;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      color: #82b8ff;
+    }
+    .live-badge {
+      margin-left: auto;
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 10px;
+      color: #4cdb80;
+      letter-spacing: 0.06em;
+      font-weight: 600;
+    }
+    .live-dot {
+      width: 7px;
+      height: 7px;
+      background: #4cdb80;
+      border-radius: 50%;
+      animation: blink 2s infinite;
+    }
+    @keyframes blink {
+      0%, 100% { opacity: 1; }
+      50%       { opacity: 0.3; }
+    }
+
+    /* Location */
+    .section-label {
+      font-size: 9.5px;
+      font-weight: 600;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      color: #5570a0;
+      margin-bottom: 4px;
+    }
+    #location-text {
+      font-size: 13.5px;
+      color: #a8ccff;
+      line-height: 1.45;
+      min-height: 38px;
+      margin-bottom: 14px;
+    }
+
+    /* Coordinates grid */
+    .coords-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+      margin-bottom: 14px;
+    }
+    .coord-box {
+      background: rgba(255,255,255,0.04);
+      border: 1px solid rgba(72,128,255,0.18);
+      border-radius: 9px;
+      padding: 8px 10px;
+    }
+    .coord-box .section-label { margin-bottom: 2px; }
+    .coord-val {
+      font-size: 13px;
+      font-weight: 700;
+      color: #dce8ff;
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* Divider */
+    .hr { height: 1px; background: rgba(72,128,255,0.15); margin-bottom: 12px; }
+
+    /* Progress */
+    .progress-wrap {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 10px;
+    }
+    #update-time {
+      font-size: 10.5px;
+      color: #4a6080;
+      flex: 1;
+    }
+    .progress-bar {
+      flex: none;
+      width: 80px;
+      height: 3px;
+      background: rgba(72,128,255,0.18);
+      border-radius: 2px;
+      overflow: hidden;
+    }
+    #progress-fill {
+      height: 100%;
+      width: 0%;
+      background: linear-gradient(90deg, #3a70e0, #80b0ff);
+      border-radius: 2px;
+      transition: width 0.15s linear;
+    }
+
+    /* Button */
+    #update-btn {
+      width: 100%;
+      padding: 9px 0;
+      border: 1px solid rgba(72,128,255,0.38);
+      border-radius: 9px;
+      background: linear-gradient(135deg, rgba(20,50,110,0.8), rgba(10,28,70,0.8));
+      color: #82b8ff;
+      font-size: 13px;
+      font-weight: 600;
+      letter-spacing: 0.03em;
+      cursor: pointer;
+      transition: background 0.18s, border-color 0.18s, color 0.18s;
+    }
+    #update-btn:hover {
+      background: linear-gradient(135deg, rgba(28,62,130,0.9), rgba(14,38,90,0.9));
+      border-color: rgba(100,160,255,0.55);
+      color: #b0d0ff;
+    }
+    #update-btn:active { transform: scale(0.98); }
+
+    /* ── Responsive ──────────────────────────────────── */
+    @media (max-width: 520px) {
+      #panel {
+        top: auto;
+        bottom: 14px;
+        left: 10px;
+        right: 10px;
+        width: auto;
+      }
+    }
+
+    /* ── Leaflet dark overrides ───────────────────────── */
+    .leaflet-popup-content-wrapper {
+      background: rgba(6, 12, 28, 0.94);
+      color: #c8d8f0;
+      border: 1px solid rgba(72,128,255,0.3);
+      border-radius: 10px;
+      box-shadow: 0 4px 20px rgba(0,0,0,0.5);
+    }
+    .leaflet-popup-tip { background: rgba(6,12,28,0.94); }
+    .leaflet-control-zoom a {
+      background: rgba(6,12,28,0.88) !important;
+      color: #82b8ff !important;
+      border-color: rgba(72,128,255,0.3) !important;
+    }
+    .leaflet-control-zoom a:hover {
+      background: rgba(14,28,70,0.95) !important;
+    }
+    .leaflet-control-attribution {
+      background: rgba(4,8,20,0.7) !important;
+      color: #3a5070 !important;
+      font-size: 9px !important;
+    }
+    .leaflet-control-attribution a { color: #4a70a0 !important; }
+  </style>
+</head>
+<body>
+
+<!-- Star field -->
+<div id="stars"></div>
+
+<!-- Map -->
+<div id="map"></div>
+
+<!-- Info panel -->
+<div id="panel">
+  <div class="panel-header">
+    <h1>🛸 ISS リアルタイム追跡</h1>
+    <div class="live-badge">
+      <div class="live-dot"></div>
+      LIVE
+    </div>
+  </div>
+
+  <div class="section-label">現在の上空エリア</div>
+  <div id="location-text">位置情報を取得中…</div>
+
+  <div class="coords-grid">
+    <div class="coord-box">
+      <div class="section-label">緯度</div>
+      <div class="coord-val" id="lat-val">–</div>
+    </div>
+    <div class="coord-box">
+      <div class="section-label">経度</div>
+      <div class="coord-val" id="lon-val">–</div>
+    </div>
+  </div>
+
+  <div class="hr"></div>
+
+  <div class="progress-wrap">
+    <div id="update-time">取得中…</div>
+    <div class="progress-bar"><div id="progress-fill"></div></div>
+  </div>
+
+  <button id="update-btn" onclick="fetchISS()">今すぐ更新</button>
+</div>
+
+<script>
+/* ── Star field ─────────────────────────────── */
+(function () {
+  const container = document.getElementById('stars');
+  for (let i = 0; i < 120; i++) {
+    const s = document.createElement('div');
+    s.className = 'star';
+    const size = Math.random() * 2 + 0.5;
+    s.style.cssText = [
+      `width:${size}px`, `height:${size}px`,
+      `top:${Math.random() * 100}%`, `left:${Math.random() * 100}%`,
+      `--d:${(Math.random() * 4 + 2).toFixed(1)}s`,
+      `--op:${(Math.random() * 0.6 + 0.2).toFixed(2)}`,
+      `animation-delay:${(Math.random() * 5).toFixed(1)}s`
+    ].join(';');
+    container.appendChild(s);
+  }
+})();
+
+/* ── Map ────────────────────────────────────── */
+const map = L.map('map', { center: [20, 0], zoom: 2, minZoom: 1, zoomControl: false });
+
+L.control.zoom({ position: 'bottomright' }).addTo(map);
+
+L.tileLayer(
+  'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png',
+  {
+    attribution:
+      '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &copy; <a href="https://carto.com/attributions">CARTO</a>',
+    subdomains: 'abcd',
+    maxZoom: 20,
+  }
+).addTo(map);
+
+/* ── ISS icon (SVG) ─────────────────────────── */
+const ISS_SVG = `
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 72 72" width="72" height="72">
+  <defs>
+    <filter id="glow" x="-40%" y="-40%" width="180%" height="180%">
+      <feGaussianBlur stdDeviation="2.5" result="blur"/>
+      <feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+    <linearGradient id="panel-l" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#3a6de8"/>
+      <stop offset="100%" stop-color="#1a3ea0"/>
+    </linearGradient>
+    <linearGradient id="body-g" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#dce8ff"/>
+      <stop offset="100%" stop-color="#a0b4d0"/>
+    </linearGradient>
+  </defs>
+  <!-- Left solar array -->
+  <rect x="2"  y="27" width="22" height="18" rx="2" fill="url(#panel-l)" filter="url(#glow)"/>
+  <line x1="13" y1="27" x2="13" y2="45" stroke="#6090ff" stroke-width="0.6"/>
+  <line x1="2"  y1="36" x2="24" y2="36" stroke="#6090ff" stroke-width="0.6"/>
+  <!-- Right solar array -->
+  <rect x="48" y="27" width="22" height="18" rx="2" fill="url(#panel-l)" filter="url(#glow)"/>
+  <line x1="59" y1="27" x2="59" y2="45" stroke="#6090ff" stroke-width="0.6"/>
+  <line x1="48" y1="36" x2="70" y2="36" stroke="#6090ff" stroke-width="0.6"/>
+  <!-- Truss -->
+  <rect x="23" y="33" width="26" height="6" rx="1" fill="#8898b4"/>
+  <!-- Main body -->
+  <rect x="28" y="22" width="16" height="28" rx="4" fill="url(#body-g)" filter="url(#glow)"/>
+  <!-- Top module -->
+  <rect x="30" y="16" width="12" height="9"  rx="3" fill="#c8d8f0"/>
+  <!-- Bottom module -->
+  <rect x="30" y="47" width="12" height="9"  rx="3" fill="#c8d8f0"/>
+  <!-- Center detail -->
+  <circle cx="36" cy="36" r="3" fill="#6070a0"/>
+  <circle cx="36" cy="36" r="1.5" fill="#a0b8d8"/>
+</svg>`;
+
+const issIcon = L.divIcon({
+  html: `<div style="transform:translate(-36px,-36px);filter:drop-shadow(0 0 10px rgba(100,160,255,0.9));">${ISS_SVG}</div>`,
+  className: '',
+  iconSize: [72, 72],
+  iconAnchor: [36, 36],
+});
+
+/* ── State ──────────────────────────────────── */
+let issMarker  = null;
+let trackLine  = null;
+const trackPts = [];
+const MAX_PTS  = 10;
+
+let geoLastTime  = 0;
+let geoLastText  = '取得中…';
+let progressTimer = null;
+const INTERVAL_MS = 5000;
+
+/* ── Progress bar ───────────────────────────── */
+function startProgress() {
+  const fill = document.getElementById('progress-fill');
+  const start = Date.now();
+  if (progressTimer) clearInterval(progressTimer);
+  progressTimer = setInterval(() => {
+    const pct = Math.min(((Date.now() - start) / INTERVAL_MS) * 100, 100);
+    fill.style.width = pct + '%';
+    if (pct >= 100) clearInterval(progressTimer);
+  }, 80);
+}
+
+/* ── Map update ─────────────────────────────── */
+function updateMap(lat, lon) {
+  // Track
+  trackPts.push([lat, lon]);
+  if (trackPts.length > MAX_PTS) trackPts.shift();
+
+  // Marker
+  if (!issMarker) {
+    issMarker = L.marker([lat, lon], { icon: issIcon }).addTo(map);
+  } else {
+    issMarker.setLatLng([lat, lon]);
+  }
+
+  // Polyline
+  if (trackLine) map.removeLayer(trackLine);
+  if (trackPts.length > 1) {
+    trackLine = L.polyline(trackPts, {
+      color: '#ffdd00',
+      weight: 2.5,
+      dashArray: '6 9',
+      opacity: 0.85,
+    }).addTo(map);
+  }
+}
+
+/* ── Panel update ───────────────────────────── */
+function updatePanel(lat, lon, unixTs) {
+  const sign = (v, pos, neg) => v >= 0 ? `${v.toFixed(4)}° ${pos}` : `${Math.abs(v).toFixed(4)}° ${neg}`;
+  document.getElementById('lat-val').textContent = sign(lat, 'N', 'S');
+  document.getElementById('lon-val').textContent = sign(lon, 'E', 'W');
+
+  const d   = new Date(unixTs * 1000);
+  const str = d.toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  document.getElementById('update-time').textContent = `最終更新: ${str}`;
+}
+
+/* ── Reverse geocode (Nominatim, throttled) ─── */
+async function reverseGeocode(lat, lon) {
+  const now = Date.now();
+  if (now - geoLastTime < 30000) {
+    document.getElementById('location-text').textContent = geoLastText;
+    return;
+  }
+  geoLastTime = now;
+
+  try {
+    const url =
+      `https://nominatim.openstreetmap.org/reverse?lat=${lat}&lon=${lon}&format=json&zoom=3&accept-language=ja`;
+    const res  = await fetch(url, { headers: { 'Accept-Language': 'ja' } });
+    const data = await res.json();
+
+    let text;
+    if (data && data.address) {
+      const a = data.address;
+      const country = a.country || '';
+      const region  = a.state || a.region || a.county || a.territory || '';
+      if (country) {
+        text = region ? `${region}（${country}）上空` : `${country} 上空`;
+      } else {
+        text = '海洋・無人地帯 上空';
+      }
+    } else {
+      text = '海洋・無人地帯 上空';
+    }
+
+    geoLastText = text;
+    document.getElementById('location-text').textContent = text;
+  } catch {
+    geoLastText = '海洋・無人地帯 上空';
+    document.getElementById('location-text').textContent = geoLastText;
+  }
+}
+
+/* ── Fetch ISS position ─────────────────────── */
+async function fetchISS() {
+  let lat, lon, ts;
+
+  // Primary: Open Notify
+  try {
+    const res  = await fetch('https://api.open-notify.org/iss-now.json');
+    const data = await res.json();
+    if (data.message === 'success') {
+      lat = parseFloat(data.iss_position.latitude);
+      lon = parseFloat(data.iss_position.longitude);
+      ts  = data.timestamp;
+    }
+  } catch { /* fall through */ }
+
+  // Fallback: wheretheiss.at
+  if (lat == null) {
+    try {
+      const res  = await fetch('https://api.wheretheiss.at/v1/satellites/25544');
+      const data = await res.json();
+      lat = data.latitude;
+      lon = data.longitude;
+      ts  = Math.floor(Date.now() / 1000);
+    } catch { /* give up */ }
+  }
+
+  if (lat != null) {
+    updateMap(lat, lon);
+    updatePanel(lat, lon, ts);
+    reverseGeocode(lat, lon);
+  }
+
+  startProgress();
+}
+
+/* ── Boot ───────────────────────────────────── */
+fetchISS();
+setInterval(fetchISS, INTERVAL_MS);
+</script>
+</body>
+</html>
